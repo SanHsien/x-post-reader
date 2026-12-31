@@ -5,8 +5,10 @@ import contextlib
 import io
 import json
 import py_compile
+import runpy
 import sys
 import tempfile
+import types
 import unittest
 import urllib.error
 import urllib.parse
@@ -72,13 +74,62 @@ class XPostReaderTests(unittest.TestCase):
         self.assertEqual(tweet["text"], "hello")
         self.assertEqual(len(calls), 2)
 
+    def test_api_errors_are_one_line_with_the_reason(self) -> None:
+        body = io.BytesIO(b'{"code":503,"message":"search is unavailable"}')
+        error = urllib.error.HTTPError(xpost.V2, 503, "Service Unavailable", {}, body)
+        with mock.patch.object(xpost._OPENER, "open", side_effect=error), self.assertRaises(SystemExit) as caught:
+            xpost.main(["search", "x"])
+        self.assertEqual(str(caught.exception), "error: HTTP 503 Service Unavailable: search is unavailable")
+        for failure in (urllib.error.URLError("no route"), TimeoutError("timed out")):
+            with mock.patch.object(xpost._OPENER, "open", side_effect=failure), self.assertRaises(SystemExit) as caught:
+                xpost.main(["user", "x"])
+            self.assertTrue(str(caught.exception).startswith("error: "))
+
+    def test_mcp_tools_that_return_a_cursor_accept_it(self) -> None:
+        class FakeMCP:
+            def __init__(self, _name: str) -> None: ...
+
+            def tool(self):
+                return lambda function: function
+
+        fastmcp = types.SimpleNamespace(FastMCP=FakeMCP)
+        fakes = {"mcp": types.ModuleType("mcp"), "mcp.server": types.ModuleType("mcp.server"), "mcp.server.fastmcp": fastmcp}
+        with mock.patch.dict(sys.modules, fakes):
+            server = runpy.run_path(str(ROOT / "mcp" / "server.py"))
+        for name, ref in (("get_replies", "1234567890123"), ("get_timeline", "a"), ("get_followers", "a"),
+                          ("get_following", "a"), ("search", "q"), ("search_users", "q")):
+            with self.subTest(tool=name), mock.patch.object(xpost, "get_json", return_value={}) as api:
+                server[name](ref, cursor="A|b=")
+                self.assertIn("cursor=A%7Cb%3D", api.call_args.args[0])
+
+    def test_error_without_a_readable_body_keeps_the_status(self) -> None:
+        for body in (b"<html>", b"[]", b'{"message": 5}'):
+            error = urllib.error.HTTPError(xpost.V2, 500, "Oops", {}, io.BytesIO(body))
+            with mock.patch.object(xpost._OPENER, "open", side_effect=error), \
+                    self.assertRaises(urllib.error.HTTPError) as caught:
+                xpost.get(xpost.V2)
+            self.assertEqual((caught.exception.code, caught.exception.reason), (500, "Oops"))
+
+    def test_every_command_that_prints_a_cursor_accepts_it(self) -> None:
+        for argv in (["replies", "1234567890123"], ["timeline", "a"], ["media", "a"], ["followers", "a"],
+                     ["following", "a"], ["search", "q"], ["search-users", "q"]):
+            page = {"cursor": {"bottom": "A|b="}}
+            with self.subTest(command=argv[0]), mock.patch.object(xpost, "get_json", return_value=page) as api:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    xpost.main(argv)
+                    self.assertNotIn("cursor=", api.call_args.args[0])
+                    xpost.main([*argv, "--cursor", "A|b="])
+                self.assertIn("--cursor A|b=", out.getvalue())
+                self.assertIn("cursor=A%7Cb%3D", api.call_args.args[0])
+
     def test_cmd_replies_handles_missing_root_status(self) -> None:
         buf = io.StringIO()
         with (
             mock.patch.object(xpost, "get_json", return_value={"status": None, "thread": [], "replies": []}),
             contextlib.redirect_stdout(buf),
         ):
-            xpost.cmd_replies(argparse.Namespace(ref="1234567890123", count=5))
+            xpost.cmd_replies(argparse.Namespace(ref="1234567890123", count=5, cursor=None))
         self.assertIn("(unavailable)", buf.getvalue())
 
     def test_cmd_batch_closes_file_and_handles_invalid_ref(self) -> None:

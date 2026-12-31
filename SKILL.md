@@ -37,7 +37,7 @@ python scripts/xpost.py media <handle>
 python scripts/xpost.py followers <handle> / following <handle>
 python scripts/xpost.py user <handle>
 python scripts/xpost.py trending --count 20
-python scripts/xpost.py search "query" --count 20          # may return empty
+python scripts/xpost.py search "query" --count 20          # 503 while search is off
 python scripts/xpost.py search-users "query"
 python scripts/xpost.py batch urls.txt
 ```
@@ -66,8 +66,13 @@ Response shapes:
 ## Common mistakes
 
 - Fetching `x.com` directly → empty JS shell / `fetch failed`. Use the mirror API.
-- `search` returns 404/empty for many queries — the free index is shallow. Do not
-  treat empty as "nothing exists"; fall back to reading a specific post.
+- `search` / `search-users` fail with HTTP 503 while the public API has search
+  switched off (seen 2026-12-31). That is not "no results", and retrying does not
+  help; read a specific post instead. When search works, an empty result or 404
+  only means the shallow free index has no match.
+- `user` / `timeline` / `media` can return 404 or 500 for accounts that exist. Do not
+  conclude the account is gone; try again a few minutes later.
+- More pages: pass the printed cursor back with `--cursor`.
 - On Windows, PowerShell `>` redirect re-encodes output to UTF-16; capture stdout
   directly, or pipe `| Out-File -Encoding utf8`.
 - Reusing one HTTP connection behind a proxy can 401; open a fresh request per call.

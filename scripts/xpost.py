@@ -67,8 +67,28 @@ _OPENER = urllib.request.build_opener(_AllowlistedRedirectHandler)
 def get(url, timeout=30):
     _validate_api_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
-    with _OPENER.open(req, timeout=timeout) as r:
-        return r.read()
+    try:
+        with _OPENER.open(req, timeout=timeout) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        # The API explains itself in the body ("User not found", "search is unavailable ..."): pass that on.
+        detail = _error_message(e)
+        if detail:
+            raise urllib.error.HTTPError(e.url, e.code, f"{e.reason}: {detail}", e.headers, None) from e
+        raise
+
+
+def _error_message(error):
+    try:
+        message = json.loads(error.read().decode("utf-8")).get("message")
+    except (AttributeError, OSError, ValueError):
+        return ""
+    return message if isinstance(message, str) else ""
+
+
+def paged(path, params, cursor):
+    """An API path with its query; `cursor` is the value a previous page printed."""
+    return f"{V2}/{path}?" + urllib.parse.urlencode({**params, **({"cursor": cursor} if cursor else {})})
 
 
 def get_json(url, timeout=30):
@@ -211,7 +231,7 @@ def cmd_replies(args):
     _handle, tid = parse_ref(args.ref)
     if not tid:
         raise SystemExit(f"error: bad ref {args.ref!r}")
-    d = get_json(f"{V2}/conversation/{tid}")
+    d = get_json(paged(f"conversation/{tid}", {}, args.cursor))
     root = d.get("status")
     thread = d.get("thread") or []
     replies = d.get("replies") or []
@@ -238,11 +258,8 @@ def _encode_handle(handle):
 def cmd_timeline(args):
     h = args.handle.lstrip("@")
     qh = _encode_handle(h)
-    q = urllib.parse.urlencode({
-        "count": args.count,
-        "with_replies": "1" if args.replies else "0",
-    })
-    d = get_json(f"{V2}/profile/{qh}/statuses?{q}")
+    d = get_json(paged(f"profile/{qh}/statuses",
+                        {"count": args.count, "with_replies": "1" if args.replies else "0"}, args.cursor))
     res = d.get("results") or []
     print(f"@{h}: {len(res)} posts")
     for s in res:
@@ -252,7 +269,7 @@ def cmd_timeline(args):
 
 def cmd_media(args):
     qh = _encode_handle(args.handle)
-    d = get_json(f"{V2}/profile/{qh}/media?count={args.count}")
+    d = get_json(paged(f"profile/{qh}/media", {"count": args.count}, args.cursor))
     for s in (d.get("results") or []):
         print(_status_line(s))
     print(_cursor_hint(d))
@@ -261,7 +278,7 @@ def cmd_media(args):
 def _people_list(args, which):
     h = args.handle.lstrip("@")
     qh = _encode_handle(h)
-    d = get_json(f"{V2}/profile/{qh}/{which}?count={args.count}")
+    d = get_json(paged(f"profile/{qh}/{which}", {"count": args.count}, args.cursor))
     res = d.get("results") or []
     print(f"@{h} {which}: {len(res)}")
     for it in res:
@@ -291,9 +308,8 @@ def cmd_trending(args):
 
 
 def cmd_search(args):
-    q = urllib.parse.urlencode({"q": args.query, "count": args.count, "feed": args.feed})
     try:
-        d = get_json(f"{V2}/search?{q}")
+        d = get_json(paged("search", {"q": args.query, "count": args.count, "feed": args.feed}, args.cursor))
     except urllib.error.HTTPError as e:
         if e.code == 404:
             print("no results (free search may not index this query)")
@@ -308,8 +324,7 @@ def cmd_search(args):
 
 
 def cmd_search_users(args):
-    q = urllib.parse.urlencode({"q": args.query, "count": args.count})
-    d = get_json(f"{V2}/search/users?{q}")
+    d = get_json(paged("search/users", {"q": args.query, "count": args.count}, args.cursor))
     for it in (d.get("results") or []):
         u = it.get("user") or it
         print(f"  @{u.get('screen_name')}  {u.get('name')}  followers={u.get('followers')}")
@@ -375,7 +390,7 @@ def main(argv=None):
     tr.add_argument("--count", type=int, default=20)
     tr.set_defaults(fn=cmd_trending)
 
-    s = sub.add_parser("search", help="search posts (may be empty)")
+    s = sub.add_parser("search", help="search posts (HTTP 503 while the public API has search switched off)")
     s.add_argument("query")
     s.add_argument("--count", type=int, default=20)
     s.add_argument("--feed", default="latest", choices=["latest", "top"])
@@ -390,8 +405,16 @@ def main(argv=None):
     b.add_argument("file")
     b.set_defaults(fn=cmd_batch)
 
+    for listing in (r, tl, m, f, fg, s, su):
+        listing.add_argument("--cursor", help="continue from the cursor the previous page printed")
+
     args = p.parse_args(argv)
-    args.fn(args)
+    try:
+        args.fn(args)
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"error: HTTP {e.code} {e.reason}") from e
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise SystemExit(f"error: {getattr(e, 'reason', e)}") from e
 
 
 if __name__ == "__main__":

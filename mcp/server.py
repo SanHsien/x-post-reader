@@ -80,13 +80,13 @@ def get_tweet(url_or_id: str) -> str:
 
 
 @mcp.tool()
-def get_replies(url_or_id: str, count: int = 20) -> str:
+def get_replies(url_or_id: str, count: int = 20, cursor: str = "") -> str:
     """Get the comments/replies under a post, plus its thread. count caps how many
     replies are returned (default 20). Read-only."""
     _h, tid = xpost.parse_ref(url_or_id)
     if not tid:
         _err(f"could not parse a tweet id from {url_or_id!r}")
-    d = xpost.get_json(f"{xpost.V2}/conversation/{tid}")
+    d = xpost.get_json(xpost.paged(f"conversation/{tid}", {}, cursor))
     root_obj = d.get("status")
     out = {
         "root": _compact(root_obj) if root_obj else None,
@@ -108,11 +108,11 @@ def get_thread(url_or_id: str) -> str:
 
 
 @mcp.tool()
-def get_timeline(handle: str, count: int = 20, include_replies: bool = False) -> str:
+def get_timeline(handle: str, count: int = 20, include_replies: bool = False, cursor: str = "") -> str:
     """List a user's recent posts (their timeline). Read-only."""
     qh = urllib.parse.quote(handle.lstrip("@"), safe="")
-    q = urllib.parse.urlencode({"count": count, "with_replies": "1" if include_replies else "0"})
-    d = xpost.get_json(f"{xpost.V2}/profile/{qh}/statuses?{q}")
+    params = {"count": count, "with_replies": "1" if include_replies else "0"}
+    d = xpost.get_json(xpost.paged(f"profile/{qh}/statuses", params, cursor))
     return _dump({"posts": [_compact(s) for s in (d.get("results") or [])], "cursor": d.get("cursor")})
 
 
@@ -125,18 +125,18 @@ def get_media(handle: str, count: int = 20) -> str:
 
 
 @mcp.tool()
-def get_followers(handle: str, count: int = 50) -> str:
+def get_followers(handle: str, count: int = 50, cursor: str = "") -> str:
     """List a user's followers. Read-only."""
     qh = urllib.parse.quote(handle.lstrip("@"), safe="")
-    d = xpost.get_json(f"{xpost.V2}/profile/{qh}/followers?count={count}")
+    d = xpost.get_json(xpost.paged(f"profile/{qh}/followers", {"count": count}, cursor))
     return _dump({"followers": [it.get("user") for it in (d.get("results") or [])], "cursor": d.get("cursor")})
 
 
 @mcp.tool()
-def get_following(handle: str, count: int = 50) -> str:
+def get_following(handle: str, count: int = 50, cursor: str = "") -> str:
     """List the accounts a user follows. Read-only."""
     qh = urllib.parse.quote(handle.lstrip("@"), safe="")
-    d = xpost.get_json(f"{xpost.V2}/profile/{qh}/following?count={count}")
+    d = xpost.get_json(xpost.paged(f"profile/{qh}/following", {"count": count}, cursor))
     return _dump({"following": [it.get("user") for it in (d.get("results") or [])], "cursor": d.get("cursor")})
 
 
@@ -156,12 +156,11 @@ def get_trending(count: int = 20) -> str:
 
 
 @mcp.tool()
-def search(query: str, count: int = 20, feed: str = "latest") -> str:
+def search(query: str, count: int = 20, feed: str = "latest", cursor: str = "") -> str:
     """Search X/Twitter posts. NOTE: the free index is shallow and often returns
     empty; treat empty results as 'not indexed', not 'nothing exists'. Read-only."""
-    q = urllib.parse.urlencode({"q": query, "count": count, "feed": feed})
     try:
-        d = xpost.get_json(f"{xpost.V2}/search?{q}")
+        d = xpost.get_json(xpost.paged("search", {"q": query, "count": count, "feed": feed}, cursor))
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return _dump({"results": [], "note": "search returned no results / not indexed"})
@@ -171,10 +170,9 @@ def search(query: str, count: int = 20, feed: str = "latest") -> str:
 
 
 @mcp.tool()
-def search_users(query: str, count: int = 20) -> str:
+def search_users(query: str, count: int = 20, cursor: str = "") -> str:
     """Search X/Twitter users by name or handle. Read-only."""
-    q = urllib.parse.urlencode({"q": query, "count": count})
-    d = xpost.get_json(f"{xpost.V2}/search/users?{q}")
+    d = xpost.get_json(xpost.paged("search/users", {"q": query, "count": count}, cursor))
     return _dump({"users": [it.get("user") for it in (d.get("results") or [])], "cursor": d.get("cursor")})
 
 

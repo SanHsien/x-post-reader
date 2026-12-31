@@ -13,6 +13,10 @@
 - **`mcp/server.py`**：
   - `search()` 不再以 `except Exception:` 吞掉全部錯誤，改為僅在 HTTP `404` 時回傳空索引提示，其他錯誤照實拋出。
   - 補齊 `get_replies` 空 `status` 防呆與 `handle` URL 編碼。
+- **錯誤與翻頁**：
+  - API 回錯誤時只印一行原因並以失敗結束，不再噴出整段程式錯誤。
+  - 補上 `--cursor`：原本會提示用它看下一頁，但沒有這個選項。
+  - 2026-12-31 實測：公開 API 關閉了搜尋（HTTP 503）；`user`、`timeline`、`media` 對存在的帳號也時好時壞（404 或 500），隔幾分鐘再試；`followers`、`replies`、`trending` 這次都正常。
 - **測試與治理**：新增 `tests_fork/test_xpost_reader.py` 離線單元測試（mock HTTP）、Windows CI、CodeQL、Dependabot 與三水位上游追蹤。
 
 ## 快速用法
