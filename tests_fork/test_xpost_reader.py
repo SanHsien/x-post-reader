@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -61,7 +62,7 @@ class XPostReaderTests(unittest.TestCase):
 
         def fake_get_json(url: str, timeout: int = 30) -> dict:
             calls.append(url)
-            if "api.fxtwitter.com" in url:
+            if urllib.parse.urlsplit(url).hostname == "api.fxtwitter.com":
                 raise urllib.error.URLError("fx down")
             return {"tweet": {"id": "1234567890123", "text": "hello"}}
 
