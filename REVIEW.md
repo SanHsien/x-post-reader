@@ -35,6 +35,8 @@
 | XPR-04 | Low | `scripts/xpost.py`、`mcp/server.py` | `cmd_replies` / `get_replies` 在 `status` 為 `None` 時可能拋出 `AttributeError`；`cmd_batch` 開檔未使用 context manager；`reconfigure` 例外過寬；未使用的 `os` import 與 `noqa` | 已補空值守衛、改用 `with open(...)`、收窄 `except (AttributeError, OSError, ValueError):`、移除未使用 import 與 `noqa`、加上 `re.IGNORECASE`（`e7dd683`，2026-12-31） |
 | XPR-05 | Low | `tests_fork/test_xpost_reader.py` | 呼叫 `check_divergence.main()` 時誤吃 `unittest` `sys.argv`；含未使用 `noqa` 與 `SIM117` | 已用 `mock.patch.object(sys, "argv", ["check_divergence.py"])` 並修正 `SIM117`（`e7dd683`，2026-12-31） |
 | XPR-06 | Info | 維護腳手架與分歧管理 | 原 `README.md` 改名為 `README.en.md`，補齊中文 `README.md`、`FORK.md`、`docs/{UPSTREAM,DIVERGENCE,DECISIONS,DEVELOPMENT}.md`、`upstream_baseline.json`、canonical `check_upstream_updates.py`、`check_divergence.py`（含 `RENAME_ALIASES`）、`check_links.py`、`dev_check.ps1`、`ci.yml`、`codeql.yml`、`upstream-check.yml` | 已於 `e7dd683` 完成（2026-12-31） |
+| XPR-07 | Medium | `.github/workflows/codeql.yml` | 初始 pin 的 `github/codeql-action` commit SHA 被截斷為 39 字元，導致遠端 CodeQL（run `52953749232`）失敗 | 已透過 `gh api` 取得完整 40 字元 SHA 並修正（`929da1f`，2026-12-31） |
+| XPR-08 | High | `tests_fork/test_xpost_reader.py:64` | CodeQL 告警 #1 `py/incomplete-url-substring-sanitization`（測試 mock 以 `"api.fxtwitter.com" in url` 判斷主機） | 已改為 `urllib.parse.urlsplit(url).hostname == "api.fxtwitter.com"`，重跑 CodeQL 後告警歸零（`9f20279`，2026-12-31） |
 
 ## 4. 本地驗證結果（`e7dd683`）
 
@@ -46,9 +48,13 @@
 - `python -m ruff check scripts mcp tools/check_links.py tools/check_divergence.py tests_fork`：`All checks passed!`（exit `0`）。
 - `PYTHONIOENCODING=cp1252` 連結檢查：exit `0`。
 
-## 5. 遠端 CI 與安全告警
+## 5. 遠端 CI 與安全告警（`9f20279`）
 
-將於 push 與遠端檢查完成後補充實測狀態。
+- `CI`（run `52954531997`）：`completed / success`（23s；`Tests and checks (windows-latest, py3.11)`、`Tests and checks (windows-latest, py3.12)` 通過）。
+- `CodeQL`（run `52954532054`）：`completed / success`（1m4s；`Analyze (python)`、`Analyze (actions)` 通過）。
+- `Upstream check`（run `52953749207`）：`completed / success`（13s）。
+- `code-scanning` open alerts：`0`（原告警 #1 已於 `9f20279` 修復並由 CodeQL 自動關閉）；`dependabot` open alerts：`0`。
+- 分支保護（`main`，`enforce_admins: false`）：已啟用 4 項必過 check contexts（`Tests and checks (windows-latest, py3.11)`、`Tests and checks (windows-latest, py3.12)`、`Analyze (python)`、`Analyze (actions)`）。
 
 ## 6. 殘留風險與限制
 
