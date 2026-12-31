@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # fleet-waiver: freshness -- 核心 CLI 僅用 Python 標準函式庫（mcp/server.py 之 mcp<2 為選用，本 repo 無套件宣告檔）
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "07:00"
+      timezone: "Asia/Taipei"
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "github-actions"]
+    groups:
+      github-actions:
+        patterns: ["*"]

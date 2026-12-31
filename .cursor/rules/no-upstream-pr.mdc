@@ -1,0 +1,6 @@
+---
+description: PR and push strictly target SanHsien/x-post-reader
+alwaysApply: true
+---
+
+本倉庫為 `SanHsien/x-post-reader`（上游 `escape9th/x-post-reader`）。所有 commit、push 與 PR 一律僅指向 `SanHsien/x-post-reader`，禁止對其他上游倉庫開 PR 或推送。

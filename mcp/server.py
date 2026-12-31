@@ -12,12 +12,12 @@ Run (stdio transport):
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
-import xpost  # noqa: E402  (reuse the CLI's API layer)
-
-from mcp.server.fastmcp import FastMCP  # noqa: E402
+import xpost
+from mcp.server.fastmcp import FastMCP
 
 mcp = FastMCP("xpost")
 
@@ -87,8 +87,9 @@ def get_replies(url_or_id: str, count: int = 20) -> str:
     if not tid:
         _err(f"could not parse a tweet id from {url_or_id!r}")
     d = xpost.get_json(f"{xpost.V2}/conversation/{tid}")
+    root_obj = d.get("status")
     out = {
-        "root": _compact(d.get("status")),
+        "root": _compact(root_obj) if root_obj else None,
         "thread": [_compact(s) for s in (d.get("thread") or [])],
         "replies": [_compact(s) for s in (d.get("replies") or [])[:count]],
         "cursor": d.get("cursor"),
@@ -109,37 +110,41 @@ def get_thread(url_or_id: str) -> str:
 @mcp.tool()
 def get_timeline(handle: str, count: int = 20, include_replies: bool = False) -> str:
     """List a user's recent posts (their timeline). Read-only."""
-    h = handle.lstrip("@")
+    qh = urllib.parse.quote(handle.lstrip("@"), safe="")
     q = urllib.parse.urlencode({"count": count, "with_replies": "1" if include_replies else "0"})
-    d = xpost.get_json(f"{xpost.V2}/profile/{h}/statuses?{q}")
+    d = xpost.get_json(f"{xpost.V2}/profile/{qh}/statuses?{q}")
     return _dump({"posts": [_compact(s) for s in (d.get("results") or [])], "cursor": d.get("cursor")})
 
 
 @mcp.tool()
 def get_media(handle: str, count: int = 20) -> str:
     """List a user's posts that contain media. Read-only."""
-    d = xpost.get_json(f"{xpost.V2}/profile/{handle.lstrip('@')}/media?count={count}")
+    qh = urllib.parse.quote(handle.lstrip("@"), safe="")
+    d = xpost.get_json(f"{xpost.V2}/profile/{qh}/media?count={count}")
     return _dump([_compact(s) for s in (d.get("results") or [])])
 
 
 @mcp.tool()
 def get_followers(handle: str, count: int = 50) -> str:
     """List a user's followers. Read-only."""
-    d = xpost.get_json(f"{xpost.V2}/profile/{handle.lstrip('@')}/followers?count={count}")
+    qh = urllib.parse.quote(handle.lstrip("@"), safe="")
+    d = xpost.get_json(f"{xpost.V2}/profile/{qh}/followers?count={count}")
     return _dump({"followers": [it.get("user") for it in (d.get("results") or [])], "cursor": d.get("cursor")})
 
 
 @mcp.tool()
 def get_following(handle: str, count: int = 50) -> str:
     """List the accounts a user follows. Read-only."""
-    d = xpost.get_json(f"{xpost.V2}/profile/{handle.lstrip('@')}/following?count={count}")
+    qh = urllib.parse.quote(handle.lstrip("@"), safe="")
+    d = xpost.get_json(f"{xpost.V2}/profile/{qh}/following?count={count}")
     return _dump({"following": [it.get("user") for it in (d.get("results") or [])], "cursor": d.get("cursor")})
 
 
 @mcp.tool()
 def get_user(handle: str) -> str:
     """Get a user's profile (bio, followers, join date, counts). Read-only."""
-    d = xpost.get_json(f"{xpost.V2}/profile/{handle.lstrip('@')}")
+    qh = urllib.parse.quote(handle.lstrip("@"), safe="")
+    d = xpost.get_json(f"{xpost.V2}/profile/{qh}")
     return _dump(d.get("user") or d)
 
 
@@ -157,8 +162,10 @@ def search(query: str, count: int = 20, feed: str = "latest") -> str:
     q = urllib.parse.urlencode({"q": query, "count": count, "feed": feed})
     try:
         d = xpost.get_json(f"{xpost.V2}/search?{q}")
-    except Exception:
-        return _dump({"results": [], "note": "search returned no results / not indexed"})
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return _dump({"results": [], "note": "search returned no results / not indexed"})
+        raise
     return _dump({"results": [_compact(it.get("status") or it) for it in (d.get("results") or [])],
                   "cursor": d.get("cursor")})
 

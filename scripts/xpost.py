@@ -23,7 +23,6 @@ Environment:
 """
 import argparse
 import json
-import os
 import re
 import sys
 import urllib.error
@@ -33,23 +32,42 @@ import urllib.request
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
+except (AttributeError, OSError, ValueError):
     pass
 
 UA = "curl/8.0"
 V1 = "https://api.fxtwitter.com"
 V2 = "https://api.fxtwitter.com/2"
 SYND = "https://cdn.syndication.twimg.com/tweet-result"
+ALLOWED_API_HOSTS = frozenset({"api.fxtwitter.com", "api.vxtwitter.com", "cdn.syndication.twimg.com"})
 
 TWEET_URL_RE = re.compile(
     r"(?:https?://)?(?:www\.|mobile\.)?(?:x|twitter)\.com/"
-    r"([A-Za-z0-9_]{1,20})/status/(\d{10,25})", re.I)
+    r"([A-Za-z0-9_]{1,20})/status/(\d{10,25})", re.IGNORECASE)
 BARE_ID_RE = re.compile(r"^\d{10,25}$")
 
 
+def _validate_api_url(url):
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() not in ALLOWED_API_HOSTS:
+        raise urllib.error.URLError(f"blocked disallowed API URL: {url!r}")
+    return url
+
+
+class _AllowlistedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        _validate_api_url(resolved)
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+_OPENER = urllib.request.build_opener(_AllowlistedRedirectHandler)
+
+
 def get(url, timeout=30):
+    _validate_api_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with _OPENER.open(req, timeout=timeout) as r:
         return r.read()
 
 
@@ -178,7 +196,7 @@ def cmd_tweet(args):
 
 
 def cmd_thread(args):
-    handle, tid = parse_ref(args.ref)
+    _handle, tid = parse_ref(args.ref)
     if not tid:
         raise SystemExit(f"error: bad ref {args.ref!r}")
     d = get_json(f"{V2}/thread/{tid}")
@@ -190,14 +208,17 @@ def cmd_thread(args):
 
 
 def cmd_replies(args):
-    handle, tid = parse_ref(args.ref)
+    _handle, tid = parse_ref(args.ref)
     if not tid:
         raise SystemExit(f"error: bad ref {args.ref!r}")
     d = get_json(f"{V2}/conversation/{tid}")
     root = d.get("status")
     thread = d.get("thread") or []
     replies = d.get("replies") or []
-    print(f"### ROOT POST: {_status_line(root, full=True)}\n")
+    if root:
+        print(f"### ROOT POST: {_status_line(root, full=True)}\n")
+    else:
+        print("### ROOT POST: (unavailable)\n")
     if thread:
         print(f"--- thread ({len(thread)}) ---")
         for s in thread:
@@ -210,13 +231,18 @@ def cmd_replies(args):
     print(_cursor_hint(d))
 
 
+def _encode_handle(handle):
+    return urllib.parse.quote(handle.lstrip("@"), safe="")
+
+
 def cmd_timeline(args):
     h = args.handle.lstrip("@")
+    qh = _encode_handle(h)
     q = urllib.parse.urlencode({
         "count": args.count,
         "with_replies": "1" if args.replies else "0",
     })
-    d = get_json(f"{V2}/profile/{h}/statuses?{q}")
+    d = get_json(f"{V2}/profile/{qh}/statuses?{q}")
     res = d.get("results") or []
     print(f"@{h}: {len(res)} posts")
     for s in res:
@@ -225,8 +251,8 @@ def cmd_timeline(args):
 
 
 def cmd_media(args):
-    h = args.handle.lstrip("@")
-    d = get_json(f"{V2}/profile/{h}/media?count={args.count}")
+    qh = _encode_handle(args.handle)
+    d = get_json(f"{V2}/profile/{qh}/media?count={args.count}")
     for s in (d.get("results") or []):
         print(_status_line(s))
     print(_cursor_hint(d))
@@ -234,7 +260,8 @@ def cmd_media(args):
 
 def _people_list(args, which):
     h = args.handle.lstrip("@")
-    d = get_json(f"{V2}/profile/{h}/{which}?count={args.count}")
+    qh = _encode_handle(h)
+    d = get_json(f"{V2}/profile/{qh}/{which}?count={args.count}")
     res = d.get("results") or []
     print(f"@{h} {which}: {len(res)}")
     for it in res:
@@ -252,8 +279,8 @@ def cmd_following(args):
 
 
 def cmd_user(args):
-    h = args.handle.lstrip("@")
-    d = get_json(f"{V2}/profile/{h}")
+    qh = _encode_handle(args.handle)
+    d = get_json(f"{V2}/profile/{qh}")
     print(json.dumps(d.get("user") or d, ensure_ascii=False, indent=2))
 
 
@@ -290,7 +317,8 @@ def cmd_search_users(args):
 
 
 def cmd_batch(args):
-    refs = [ln.strip() for ln in open(args.file, encoding="utf-8") if ln.strip()]
+    with open(args.file, encoding="utf-8") as fh:
+        refs = [ln.strip() for ln in fh if ln.strip()]
     for ref in refs:
         try:
             source, t = v1_tweet(ref)

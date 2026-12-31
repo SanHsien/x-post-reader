@@ -3,3 +3,10 @@ __pycache__/
 _*.txt
 _*.md
 .DS_Store
+
+# Fork maintenance
+.pytest_cache/
+.ruff_cache/
+.venv/
+upstream-review-report.md
+dependency-freshness-report.md
